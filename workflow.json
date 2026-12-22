@@ -1,0 +1,410 @@
+{
+  "name": "YouTube Localization Pipeline (Gemini)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "cf80a600-fd86-420a-a9bf-1d633a3c36f8",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -672,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a4",
+              "name": "=lang_set",
+              "value": "={{ $json['YouTube URL'] }}",
+              "type": "string"
+            },
+            {
+              "id": "a5",
+              "name": "chunk_size",
+              "value": 4,
+              "type": "number"
+            },
+            {
+              "id": "e58f5357-a0c6-4d2b-bfce-bdb3d7f10123",
+              "name": "youtube_url",
+              "value": "={{ $json['YouTube URL'] }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "10e6e6f5-4d32-46be-a250-73d63071d850",
+      "name": "Input Video",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -448,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const userInput = $('Input Video').first().json;\nconst ytResponse = $input.first().json;\nconst videoItem = ytResponse.items?.[0];\n\nif (!videoItem?.snippet) {\n  throw new Error('Видео не найдено. Проверь youtube_url или права доступа.');\n}\n\nconst input = {\n  video_id: videoItem.id,\n  title: videoItem.snippet.title || '',\n  description: videoItem.snippet.description || '',\n  lang_set: userInput.lang_set || '75',\n  chunk_size: userInput.chunk_size || 4\n};\n\nconst GEMINI_MODELS = [\n  'gemini-3.5-flash-lite',\n  'gemini-3.1-flash-lite'\n];\n\nconst LANGS_105 = ['az','sq','am','en-AU','en-GB','en-IN','en-IE','en-CA','en-US','ar','hy','eu','be','bn','bn-IN','my','bg','bs','cy','hu','vi','haw','gl','kl','el','ka','gd','da','he','id','ga','is','es','es-ES','es-419','es-MX','es-US','it','kk','kn','ca','ky','zh-CN','zh-TW','ko','co','ku','km','lo','lv','lt','lb','mk','mg','ms','ml','mt','mi','mn','de','de-AT','de-DE','de-CH','ne','nl','nl-BE','nl-NL','no','pa','fa','fa-IR','pl','pt','pt-BR','pt-PT','ro','rn','ru','sm','sr','si','sk','sl','th','ta','te','tr','uz','uk','ur','fo','fil','fi','fr','fr-BE','fr-CA','fr-FR','fr-CH','ha','hi','hr','cs','sv','et','ja'];\nconst LANGS_85 = ['az','en-AU','en-GB','en-IN','en-IE','en-CA','en-US','ar','bn','my','bg','bs','cy','hu','vi','haw','kl','el','ka','gd','da','he','id','ga','is','es','es-ES','es-419','es-MX','es-US','it','zh','zh-HK','zh-CN','zh-SG','zh-TW','kok','ko','co','lv','lt','lb','mk','ms','mt','mi','mn','de','de-AT','de-DE','de-CH','ne','nl','nl-BE','nl-NL','no','fa','pl','pt','pt-BR','pt-PT','ro','sm','sr','scn','sk','sl','ta','te','ur','fi','fr','fr-BE','fr-CA','fr-FR','fr-CH','ha','hi','cs','sv','et','ja'];\nconst LANGS_75 = ['az','en-AU','en-GB','en-IN','en-IE','en-CA','en-US','ar','bn','my','bg','bs','cy','hu','vi','haw','kl','el','ka','gd','da','he','ga','is','es','es-ES','es-419','es-MX','es-US','it','zh','ko','lv','lt','lb','mk','ms','mt','mi','mn','de','de-AT','de-DE','de-CH','ne','nl','nl-BE','nl-NL','no','fa','pl','pt','pt-BR','pt-PT','ro','sm','sr','sk','sl','ta','te','ur','fi','fr','fr-BE','fr-CA','fr-FR','fr-CH','ha','hi','cs','sv','et','ja'];\n\nconst LANG_SETS = {\n  '75': LANGS_75,\n  '85': LANGS_85,\n  '105': LANGS_105\n};\n\nconst selectedKey = String(input.lang_set || '75');\nconst targetLangs = LANG_SETS[selectedKey] || LANGS_75;\nconst chunkSize = Number(input.chunk_size) || 4;\n\nconst sanitizeUnicode = (str) =>\n  String(str || '').replace(/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?:[^\\uD800-\\uDBFF]|^)[\\uDC00-\\uDFFF]/g, '');\n\nconst buildPrompt = (langs, origTitle, origDesc) =>\n  'You are a strict, literal culinary translator. The source text is in ENGLISH (en). Translate the YouTube video title and ENTIRE multi-line recipe description into these exact language/locale codes: ' + langs.join(', ') + '.\\n\\n' +\n  'Rules:\\n' +\n  '1. Translate the Title AND EVERY SINGLE LINE of the description from the first line to the very last line (all paragraphs AND all ingredient lines). NEVER leave English ingredient names untranslated in non-English languages.\\n' +\n  '2. For English regional codes (en-US, en-AU, en-CA, en-IE, en-GB, en-IN), keep the complete title and description intact (adapting regional spelling naturally if needed).\\n' +\n  '3. Translate strictly and literally, preserving the exact original meaning, tone, punctuation, line breaks (\\\\n), timestamps, links, and exact measurements (oz, g, pcs., cups, tbsp, tsp) without converting units.\\n' +\n  '4. Translate the FULL title literally without shortening, paraphrasing, or dropping any words, even if the translated title exceeds 100 characters.\\n' +\n  '5. Return ONLY valid JSON with exact language codes as keys, and objects {\"title\": \"...\", \"description\": \"...\"} as values.\\n\\n' +\n  'Original Title (en): ' + JSON.stringify(origTitle) + '\\n' +\n  'Original Description (en): ' + JSON.stringify(origDesc);\n\nconst tasks = [];\n\nfor (let c = 0; c < targetLangs.length; c += chunkSize) {\n  const langs = targetLangs.slice(c, c + chunkSize);\n  const idx = tasks.length;\n  tasks.push({\n    json: {\n      video_id: input.video_id,\n      orig_title: input.title,\n      orig_desc: input.description,\n      langs,\n      model: GEMINI_MODELS[idx % GEMINI_MODELS.length],\n      fallback_model: GEMINI_MODELS[(idx + 1) % GEMINI_MODELS.length],\n      prompt: sanitizeUnicode(buildPrompt(langs, input.title, input.description))\n    }\n  });\n}\n\nreturn tasks;\n"
+      },
+      "id": "15816a21-242e-406b-b0f1-8f4789ee89b4",
+      "name": "Plan Batches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "b9804e83-d188-4d02-b1b8-014e015dd8a4",
+      "name": "Loop Over Items",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        208,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.model }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1, maxOutputTokens: 8192 } }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "db595f4c-bd85-42ae-bb79-6e9bf0ec20a9",
+      "name": "Gemini Primary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        -160
+      ],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "UdsLJ8R7irjddXdp",
+          "name": "Query Auth account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.fallback_model }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1, maxOutputTokens: 8192 } }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "6b1d7a08-f37c-4547-a7be-a532a0ca3ee7",
+      "name": "Gemini Fallback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        0
+      ],
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "UdsLJ8R7irjddXdp",
+          "name": "Query Auth account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const API_LANG_MAP = { iw: 'he' };\n\nconst cleanYouTubeText = (text, maxLength) => {\n  if (!text) return '';\n  return String(text)\n    .replace(/[<>]/g, '')\n    .replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/g, '')\n    .trim()\n    .substring(0, maxLength);\n};\n\nconst safeParse = (rawText) => {\n  let text = String(rawText || '').trim();\n  if (text.startsWith('```')) {\n    text = text.replace(/^```(?:json)?\\s*/i, '').replace(/```\\s*$/, '').trim();\n  }\n  const f = text.indexOf('{');\n  const l = text.lastIndexOf('}');\n  if (f !== -1 && l > f) text = text.substring(f, l + 1);\n  try {\n    return JSON.parse(text);\n  } catch (_) {\n    return JSON.parse(text.replace(/,\\s*([}\\]])/g, '$1'));\n  }\n};\n\nconst isIncomplete = (origTitle, origDesc, transTitle, transDesc, lang) => {\n  const oTitle = String(origTitle || '').trim();\n  const oDesc = String(origDesc || '').trim();\n  const tTitle = String(transTitle || '').trim();\n  const tDesc = String(transDesc || '').trim();\n  if (!tTitle) return true;\n  if (oDesc && !tDesc) return true;\n  const lower = lang.toLowerCase();\n  if (lower === 'en' || lower.startsWith('en-')) {\n    if (tTitle.length < oTitle.length * 0.6) return true;\n    if (oDesc && tDesc.length < oDesc.length * 0.75) return true;\n    return false;\n  }\n  if (oTitle.length > 10 && tTitle.toLowerCase() === oTitle.toLowerCase()) return true;\n  const compact = ['zh','ja','ko','th','km','lo','my','hi','bn','ta','te','ml','kn','si','pa','gu','mr','ne'];\n  const minRatio = compact.some(p => lower === p || lower.startsWith(p + '-')) ? 0.22 : 0.55;\n  if (oDesc && tDesc.length < oDesc.length * minRatio) return true;\n  return false;\n};\n\nconst task = $('Loop Over Items').first().json || {};\nconst out = [];\n\n$input.all().forEach((item) => {\n  const json = item.json || {};\n  const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || '';\n  const usage = json.usageMetadata || {};\n  const translations = {};\n  const broken = [];\n\n  if (!rawText) {\n    out.push({\n      json: {\n        ok: false,\n        langs: task.langs || [],\n        error: json.error?.message || 'Empty response',\n        translations: {},\n        broken: (task.langs || []).map(lang => ({ lang, issue: 'empty_response' })),\n        tokens: 0\n      }\n    });\n    return;\n  }\n\n  try {\n    const parsed = safeParse(rawText);\n    (task.langs || []).forEach(lang => {\n      const entry = parsed[lang];\n      if (!entry || !entry.title || !entry.description) {\n        broken.push({ lang, issue: 'missing' });\n        return;\n      }\n      const cleanTitle = cleanYouTubeText(entry.title, 100);\n      const cleanDesc = cleanYouTubeText(entry.description, 5000);\n      if (isIncomplete(task.orig_title, task.orig_desc, cleanTitle, cleanDesc, lang)) {\n        broken.push({ lang, issue: 'incomplete' });\n      }\n      const apiLang = API_LANG_MAP[lang] || lang;\n      translations[apiLang] = { title: cleanTitle, description: cleanDesc };\n    });\n  } catch (e) {\n    out.push({\n      json: {\n        ok: false,\n        langs: task.langs || [],\n        error: e.message,\n        translations: {},\n        broken: (task.langs || []).map(lang => ({ lang, issue: 'parse_error' })),\n        tokens: 0\n      }\n    });\n    return;\n  }\n\n  out.push({\n    json: {\n      ok: true,\n      langs: task.langs || [],\n      translations,\n      broken,\n      tokens: (usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0)\n    }\n  });\n});\n\nreturn out;\n"
+      },
+      "id": "573e7909-2c4a-4d32-bfef-b5cc828b5e89",
+      "name": "Parse & QA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        -160
+      ],
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const localizations = {};\nconst broken = [];\nlet totalTokens = 0;\n\n$input.all().forEach(item => {\n  const d = item.json || {};\n  Object.assign(localizations, d.translations || {});\n  if (Array.isArray(d.broken)) broken.push(...d.broken);\n  totalTokens += Number(d.tokens) || 0;\n});\n\nconst input = $('Input Video').first().json;\nreturn [{\n  json: {\n    video_id: input.video_id,\n    total_langs: Object.keys(localizations).length,\n    total_tokens: totalTokens,\n    broken_count: broken.length,\n    broken,\n    localizations\n  }\n}];"
+      },
+      "id": "8ee63a3c-4f16-4a79-82de-07140e3126d4",
+      "name": "Aggregate Localizations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/youtube/v3/videos",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "part",
+              "value": "snippet"
+            },
+            {
+              "name": "id",
+              "value": "={{ ($json.youtube_url || '').trim().match(/(?:v=|youtu\\.be\\/|shorts\\/|embed\\/|video\\/)([a-zA-Z0-9_-]{11})/)?.[1] || ($json.youtube_url || '').trim() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -224,
+        -80
+      ],
+      "id": "cb32cb49-fbf8-4a88-b45e-a2925d936099",
+      "name": "Get YouTube Video",
+      "credentials": {
+        "oAuth2Api": {
+          "id": "WB7vgsRu1rm4JkBK",
+          "name": "Unnamed credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "https://www.googleapis.com/youtube/v3/videos",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "part",
+              "value": "localizations"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { id: $('Get YouTube Video').first().json.items[0].id, localizations: $json.localizations } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        176
+      ],
+      "id": "f4562bf2-2b70-4f13-8ca5-e6cfd8957be4",
+      "name": "HTTP Request",
+      "credentials": {
+        "oAuth2Api": {
+          "id": "WB7vgsRu1rm4JkBK",
+          "name": "Unnamed credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "formTitle": "YouTube Localizer",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "YouTube URL"
+            },
+            {
+              "fieldLabel": "Language Set",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "75"
+                  },
+                  {
+                    "option": "85"
+                  },
+                  {
+                    "option": "105"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        -576,
+        -240
+      ],
+      "id": "08c8bb8e-f1af-4abd-9c89-f12b81fa6463",
+      "name": "YouTube Localizer",
+      "webhookId": "f35c9ee0-93dd-4511-a40c-dff07fda9934"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Input Video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input Video": {
+      "main": [
+        [
+          {
+            "node": "Get YouTube Video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Batches": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Localizations",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini Primary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Primary": {
+      "main": [
+        [
+          {
+            "node": "Parse & QA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Fallback": {
+      "main": [
+        [
+          {
+            "node": "Parse & QA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & QA": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get YouTube Video": {
+      "main": [
+        [
+          {
+            "node": "Plan Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Localizations": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube Localizer": {
+      "main": [
+        [
+          {
+            "node": "Input Video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "79bcf8ae-b1d6-4f52-8448-aa97d153f8fd",
+  "meta": {
+    "instanceId": "a26f0cba79b55c0871dd913b66035f1bfa7a27dfc6710eb94c2372aa1dbfd692"
+  },
+  "nodeGroups": [],
+  "id": "aWHtyB0amU2gDI2r",
+  "tags": []
+}
